@@ -92,24 +92,27 @@ const StockItemHeaderComponent = ({
 
   return (
     <>
-      <button
-        type="button"
-        onClick={handleToggle}
-        className="flex w-full flex-col gap-3 px-5 py-3 text-left transition-colors hover:bg-slate-50 sm:flex-row sm:items-center"
-        aria-expanded={isExpanded}
+      <div
+        className="flex flex-col gap-3 px-5 py-3 transition-colors hover:bg-slate-50 sm:flex-row sm:items-center"
+        role="group"
       >
-        <div className="flex items-start gap-3 sm:flex-1">
-          <ChevronDown
-            className={cn(
-              "mt-1 h-4 w-4 text-slate-400 transition-transform",
-              isExpanded && "rotate-180",
-            )}
-          />
+        <div className="flex flex-1 items-start gap-3">
+          <button
+            type="button"
+            onClick={handleToggle}
+            aria-expanded={isExpanded}
+            aria-label={isExpanded ? "Collapse item" : "Expand item"}
+            className="mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900/15"
+          >
+            <ChevronDown
+              className={cn(
+                "h-4 w-4 transition-transform",
+                isExpanded && "rotate-180",
+              )}
+            />
+          </button>
           {isEditing ? (
-            <div
-              className="flex flex-1 flex-col gap-2 sm:flex-row sm:items-center"
-              onClick={(e) => e.stopPropagation()}
-            >
+            <div className="flex flex-1 flex-col gap-2 sm:flex-row sm:items-center">
               <Input
                 value={draftName}
                 onChange={(e) => setDraftName(e.target.value)}
@@ -135,7 +138,12 @@ const StockItemHeaderComponent = ({
               </div>
             </div>
           ) : (
-            <div className="flex flex-col">
+            <button
+              type="button"
+              onClick={handleToggle}
+              className="flex flex-1 flex-col text-left focus-visible:outline-none"
+              aria-label={`${isExpanded ? "Collapse" : "Expand"} ${item.name || "stock item"}`}
+            >
               <div className="flex items-center gap-2">
                 <span className="text-sm font-semibold text-slate-900">
                   {item.name || (
@@ -150,18 +158,13 @@ const StockItemHeaderComponent = ({
                   {item.sku}
                 </code>
               </div>
-            </div>
+            </button>
           )}
         </div>
 
         <div className="flex items-center gap-3">
-          <div onClick={(e) => e.stopPropagation()}>
-            <StockItemSummary stockItemId={item.id} />
-          </div>
-          <div
-            className="flex items-center gap-1"
-            onClick={(e) => e.stopPropagation()}
-          >
+          <StockItemSummary stockItemId={item.id} />
+          <div className="flex items-center gap-1">
             {!isEditing && (
               <Button
                 variant="ghost"
@@ -185,7 +188,7 @@ const StockItemHeaderComponent = ({
             </Button>
           </div>
         </div>
-      </button>
+      </div>
 
       <Dialog
         open={pendingDelete}
