@@ -14,31 +14,42 @@ export const makingChargeTypeSchema = z.enum([
 ]);
 
 /**
+ * Empty-input tolerant number field.
+ *
+ * React Hook Form with `valueAsNumber: true` passes `NaN` when the user
+ * clears the field. We treat that as "missing" rather than "invalid",
+ * so the field starts truly empty (no `0` baseline) and the validator
+ * surfaces a clean "required" message until a number is typed.
+ */
+const numericField = (label: string) =>
+  z
+    .number({ message: `${label} is required` })
+    .refine((v) => Number.isFinite(v), { message: `${label} is required` });
+
+/**
  * Schema for the BOM input action line.
  *
- * Notes:
- *   - `> 0` everywhere — assessment forbids zero/negative.
+ * Rules from the assessment:
+ *   - All numeric fields strictly > 0 (no negatives, no zero).
  *   - Wastage hard cap of 20%.
- *   - Market rate is sourced from the lookup, not user input, but is
- *     still validated here because it is part of the row payload.
+ *   - Material must be selected (no default — placeholder until picked).
  */
 export const bomMaterialFormSchema = z.object({
-  materialType: materialTypeSchema,
-  weight: z
-    .number({ message: "Weight is required" })
-    .positive("Weight must be greater than 0")
-    .finite("Weight must be a valid number"),
-  wastagePercent: z
-    .number({ message: "Wastage is required" })
+  materialType: materialTypeSchema.refine(
+    (v): v is z.infer<typeof materialTypeSchema> => Boolean(v),
+    { message: "Material is required" },
+  ),
+  weight: numericField("Weight").positive("Weight must be greater than 0"),
+  wastagePercent: numericField("Wastage")
     .positive("Wastage must be greater than 0")
     .max(
       MAX_WASTAGE_PERCENT,
       `Wastage cannot exceed industry standard of ${MAX_WASTAGE_PERCENT}%`,
     ),
   makingChargeType: makingChargeTypeSchema,
-  makingChargeValue: z
-    .number({ message: "Making charge value is required" })
-    .positive("Making charge must be greater than 0"),
+  makingChargeValue: numericField("Making charge").positive(
+    "Making charge must be greater than 0",
+  ),
 });
 
 export type BOMMaterialFormValues = z.infer<typeof bomMaterialFormSchema>;

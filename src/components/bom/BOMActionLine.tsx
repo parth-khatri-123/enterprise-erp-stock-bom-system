@@ -1,7 +1,7 @@
 "use client";
 
 import { memo, useCallback, useEffect, useMemo } from "react";
-import { Controller, useForm } from "react-hook-form";
+import { Controller, useForm, type Resolver } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Plus, Save, X } from "lucide-react";
 import {
@@ -30,6 +30,22 @@ import { useToast } from "@/components/ui/Toast";
 import { formatCurrency } from "@/utils/formatters";
 import { calculateRow } from "@/utils/calculations";
 
+/**
+ * The form's *input* shape — what RHF actually carries while the user
+ * is typing. Material starts as `""` (placeholder) and number fields
+ * carry `NaN` for empty inputs so they render as blank rather than `0`.
+ *
+ * Zod's resolver narrows this into the strict {@link BOMMaterialFormValues}
+ * on submit, which is what consumers see in `onSubmit`.
+ */
+interface BOMActionLineInput {
+  materialType: MaterialType | "";
+  weight: number;
+  wastagePercent: number;
+  makingChargeType: MakingChargeType;
+  makingChargeValue: number;
+}
+
 const MATERIAL_OPTIONS = (
   Object.keys(MATERIAL_LABELS) as MaterialType[]
 ).map((value) => ({ value, label: MATERIAL_LABELS[value] }));
@@ -42,13 +58,31 @@ const MAKING_CHARGE_OPTIONS: ReadonlyArray<{
   { value: "PERCENTAGE", label: MAKING_CHARGE_LABELS.PERCENTAGE },
 ];
 
-const DEFAULT_VALUES: BOMMaterialFormValues = {
-  materialType: "GOLD_22K",
-  weight: 0,
-  wastagePercent: 0,
+const EMPTY_VALUES: BOMActionLineInput = {
+  materialType: "",
+  weight: Number.NaN,
+  wastagePercent: Number.NaN,
   makingChargeType: "FIXED_PER_GRAM",
-  makingChargeValue: 0,
+  makingChargeValue: Number.NaN,
 };
+
+/**
+ * RHF uses `Number(value)` when `valueAsNumber: true` and the input is
+ * empty — that yields `0`, which we don't want. This helper rewrites the
+ * blur-time value to `NaN` for empty strings so the field renders blank.
+ */
+const numberFromEvent = (
+  e: React.ChangeEvent<HTMLInputElement>,
+): number => {
+  const raw = e.target.value;
+  if (raw === "") return Number.NaN;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : Number.NaN;
+};
+
+/** Render `NaN` as `""` in the controlled input. */
+const displayNumber = (value: number): string | number =>
+  Number.isFinite(value) ? value : "";
 
 export interface BOMActionLineProps {
   stockItemId: string;
@@ -74,16 +108,19 @@ const BOMActionLineComponent = ({
   const { notify } = useToast();
 
   const {
-    register,
     handleSubmit,
     control,
     watch,
     reset,
     setValue,
     formState: { errors },
-  } = useForm<BOMMaterialFormValues>({
-    resolver: zodResolver(bomMaterialFormSchema),
-    defaultValues: DEFAULT_VALUES,
+  } = useForm<BOMActionLineInput, unknown, BOMMaterialFormValues>({
+    resolver: zodResolver(bomMaterialFormSchema) as unknown as Resolver<
+      BOMActionLineInput,
+      unknown,
+      BOMMaterialFormValues
+    >,
+    defaultValues: EMPTY_VALUES,
     mode: "onChange",
   });
 
@@ -93,8 +130,11 @@ const BOMActionLineComponent = ({
   const makingChargeType = watch("makingChargeType");
   const makingChargeValue = watch("makingChargeValue");
 
-  const liveMarketRate = MARKET_RATES[materialType];
-  const weightUnit = WEIGHT_UNIT_SUFFIX[MATERIAL_UNITS[materialType]];
+  const hasMaterial = materialType !== "";
+  const liveMarketRate = hasMaterial ? MARKET_RATES[materialType] : 0;
+  const weightUnit = hasMaterial
+    ? WEIGHT_UNIT_SUFFIX[MATERIAL_UNITS[materialType]]
+    : "gm";
 
   // Sync form when entering / leaving edit mode.
   useEffect(() => {
@@ -107,27 +147,28 @@ const BOMActionLineComponent = ({
         makingChargeValue: editingMaterial.makingChargeValue,
       });
     } else {
-      reset(DEFAULT_VALUES);
+      reset(EMPTY_VALUES);
     }
   }, [editingMaterial, reset]);
 
   // Live row preview — pure math, no state writes.
   const livePreview = useMemo(() => {
-    const w = Number(weight);
-    const wp = Number(wastagePercent);
-    const mcv = Number(makingChargeValue);
-    if (!w || w <= 0 || !Number.isFinite(w)) return null;
+    if (!hasMaterial) return null;
+    if (!Number.isFinite(weight) || weight <= 0) return null;
     return calculateRow({
       id: "preview",
       materialType,
-      weight: w,
-      wastagePercent: Number.isFinite(wp) ? wp : 0,
+      weight,
+      wastagePercent: Number.isFinite(wastagePercent) ? wastagePercent : 0,
       marketRate: liveMarketRate,
       makingChargeType,
-      makingChargeValue: Number.isFinite(mcv) ? mcv : 0,
+      makingChargeValue: Number.isFinite(makingChargeValue)
+        ? makingChargeValue
+        : 0,
       createdAt: 0,
     });
   }, [
+    hasMaterial,
     materialType,
     weight,
     wastagePercent,
@@ -136,14 +177,16 @@ const BOMActionLineComponent = ({
     liveMarketRate,
   ]);
 
-  // Duplicate guard — excluded for the row currently being edited.
+  // Duplicate guard — only meaningful once a real material is selected,
+  // and never against the row currently being edited.
   const duplicateExists = useMemo(() => {
+    if (!hasMaterial) return false;
     return existingMaterials.some(
       (m) =>
         m.materialType === materialType &&
         (!editingMaterial || m.id !== editingMaterial.id),
     );
-  }, [existingMaterials, materialType, editingMaterial]);
+  }, [hasMaterial, existingMaterials, materialType, editingMaterial]);
 
   const onSubmit = useCallback(
     (values: BOMMaterialFormValues) => {
@@ -171,21 +214,14 @@ const BOMActionLineComponent = ({
         notify({ tone: "success", title: "Material added to BOM" });
       }
 
-      reset(DEFAULT_VALUES);
+      reset(EMPTY_VALUES);
     },
-    [
-      duplicateExists,
-      editingMaterial,
-      actions,
-      stockItemId,
-      notify,
-      reset,
-    ],
+    [duplicateExists, editingMaterial, actions, stockItemId, notify, reset],
   );
 
   const cancelEdit = useCallback(() => {
     actions.stopEditRow();
-    reset(DEFAULT_VALUES);
+    reset(EMPTY_VALUES);
   }, [actions, reset]);
 
   const wastageOverLimit =
@@ -206,16 +242,28 @@ const BOMActionLineComponent = ({
           <Label htmlFor={`mat-${stockItemId}`} required>
             Material
           </Label>
-          <Select
-            id={`mat-${stockItemId}`}
-            options={MATERIAL_OPTIONS}
-            hasError={Boolean(errors.materialType)}
-            {...register("materialType")}
+          <Controller
+            control={control}
+            name="materialType"
+            render={({ field }) => (
+              <Select
+                id={`mat-${stockItemId}`}
+                options={MATERIAL_OPTIONS}
+                placeholder="Select material…"
+                hasError={Boolean(errors.materialType)}
+                value={field.value}
+                onChange={field.onChange}
+                onBlur={field.onBlur}
+                name={field.name}
+              />
+            )}
           />
-          {duplicateExists && (
+          {duplicateExists ? (
             <p className="mt-1 text-[11px] font-medium text-amber-700">
               Already in BOM — submit will be blocked.
             </p>
+          ) : (
+            <FieldError message={errors.materialType?.message} />
           )}
         </div>
 
@@ -223,14 +271,24 @@ const BOMActionLineComponent = ({
           <Label htmlFor={`wt-${stockItemId}`} required>
             Weight ({weightUnit})
           </Label>
-          <Input
-            id={`wt-${stockItemId}`}
-            type="number"
-            inputMode="decimal"
-            step="0.001"
-            min="0"
-            hasError={Boolean(errors.weight)}
-            {...register("weight", { valueAsNumber: true })}
+          <Controller
+            control={control}
+            name="weight"
+            render={({ field }) => (
+              <Input
+                id={`wt-${stockItemId}`}
+                type="number"
+                inputMode="decimal"
+                step="0.001"
+                min="0"
+                placeholder="0.000"
+                hasError={Boolean(errors.weight)}
+                value={displayNumber(field.value)}
+                onChange={(e) => field.onChange(numberFromEvent(e))}
+                onBlur={field.onBlur}
+                name={field.name}
+              />
+            )}
           />
           <FieldError message={errors.weight?.message} />
         </div>
@@ -239,15 +297,25 @@ const BOMActionLineComponent = ({
           <Label htmlFor={`ws-${stockItemId}`} required>
             Wastage %
           </Label>
-          <Input
-            id={`ws-${stockItemId}`}
-            type="number"
-            inputMode="decimal"
-            step="0.01"
-            min="0"
-            max="100"
-            hasError={Boolean(errors.wastagePercent)}
-            {...register("wastagePercent", { valueAsNumber: true })}
+          <Controller
+            control={control}
+            name="wastagePercent"
+            render={({ field }) => (
+              <Input
+                id={`ws-${stockItemId}`}
+                type="number"
+                inputMode="decimal"
+                step="0.01"
+                min="0"
+                max="100"
+                placeholder="0.00"
+                hasError={Boolean(errors.wastagePercent)}
+                value={displayNumber(field.value)}
+                onChange={(e) => field.onChange(numberFromEvent(e))}
+                onBlur={field.onBlur}
+                name={field.name}
+              />
+            )}
           />
           <FieldError message={errors.wastagePercent?.message} />
         </div>
@@ -255,7 +323,8 @@ const BOMActionLineComponent = ({
         <div className="lg:col-span-2">
           <Label>Market Rate</Label>
           <Input
-            value={liveMarketRate.toString()}
+            value={hasMaterial ? liveMarketRate.toString() : ""}
+            placeholder="—"
             readOnly
             disabled
             aria-label="Live market rate"
@@ -275,7 +344,9 @@ const BOMActionLineComponent = ({
                 value={field.value}
                 onChange={(v) => {
                   field.onChange(v);
-                  setValue("makingChargeValue", 0, { shouldValidate: false });
+                  setValue("makingChargeValue", Number.NaN, {
+                    shouldValidate: false,
+                  });
                 }}
                 options={MAKING_CHARGE_OPTIONS}
                 ariaLabel="Making charge type"
@@ -290,14 +361,24 @@ const BOMActionLineComponent = ({
               ? `Charge (₹/${weightUnit})`
               : "Charge (%)"}
           </Label>
-          <Input
-            id={`mcv-${stockItemId}`}
-            type="number"
-            inputMode="decimal"
-            step="0.01"
-            min="0"
-            hasError={Boolean(errors.makingChargeValue)}
-            {...register("makingChargeValue", { valueAsNumber: true })}
+          <Controller
+            control={control}
+            name="makingChargeValue"
+            render={({ field }) => (
+              <Input
+                id={`mcv-${stockItemId}`}
+                type="number"
+                inputMode="decimal"
+                step="0.01"
+                min="0"
+                placeholder="0.00"
+                hasError={Boolean(errors.makingChargeValue)}
+                value={displayNumber(field.value)}
+                onChange={(e) => field.onChange(numberFromEvent(e))}
+                onBlur={field.onBlur}
+                name={field.name}
+              />
+            )}
           />
           <FieldError message={errors.makingChargeValue?.message} />
         </div>
@@ -334,7 +415,9 @@ const BOMActionLineComponent = ({
             </>
           ) : (
             <span className="text-slate-400">
-              Enter a weight to preview row totals
+              {hasMaterial
+                ? "Enter a weight to preview row totals"
+                : "Pick a material to begin"}
             </span>
           )}
         </div>
@@ -354,7 +437,6 @@ const BOMActionLineComponent = ({
             type="submit"
             size="sm"
             disabled={isAddDisabled}
-            variant={isEditing ? "primary" : "primary"}
             title={
               isAddDisabled
                 ? "Wastage cannot exceed industry standard of 20%"
